@@ -1,120 +1,246 @@
-# 我的 Alignment Handbook 项目
+# Riddle Alignment Project
 
-这个目录专门放你的数据、配置和训练输出。不要直接改官方 `recipes/`，除非你是在复现实验。
+一个基于 Hugging Face Alignment Handbook 的中文脑筋急转弯微调与检索项目。
+
+这个项目的目标不是训练一个通用大模型，而是探索一个小型、可复现的脑筋急转弯问答系统：
+
+- 用 SFT 让模型学习脑筋急转弯的回答格式和推理风格。
+- 用数据管线自动导入、清洗、质检和生成训练数据。
+- 用固定评估集检查模型是否真的变好。
+- 用轻量 RAG 从题库中检索标准答案，作为可用系统的兜底能力。
+
+## Project Structure
+
+```text
+my-alignment-project/
+  configs/
+    sft_qwen_0_5b.yaml        # Qwen2.5-0.5B-Instruct SFT 配置
+    sft_tiny_gpt2.yaml        # tiny-gpt2 smoke test 配置
+  data/
+    raw/                      # 合法书稿或原始文本可放这里
+    riddles_raw.jsonl         # 原始导入题库
+    riddles_clean.jsonl       # 清洗、去重、评分后的题库
+    sft_messages.jsonl        # 自动生成的 SFT messages
+    eval_riddles.jsonl        # 固定评估集，含标准答案
+    data_quality_report.md    # 自动质量报告
+  eval_results/               # 自动评测结果，默认不提交
+  outputs/                    # 训练输出和模型权重，默认不提交
+  data_pipeline.py            # 数据导入、清洗、质检、拆分、生成 messages
+  evaluate_model.py           # 加载微调模型并评测固定问题
+  rag_retriever.py            # 轻量 RAG 检索器
+  eval_prompts.txt            # 固定评估问题
+```
+
+## What Gets Tracked
+
+本仓库适合提交：
+
+- Python 脚本
+- YAML 配置
+- Markdown 文档
+- 小型 JSONL 数据
+
+不建议提交：
+
+- `outputs/`
+- `model.safetensors`
+- `training_args.bin`
+- Hugging Face 缓存
+- 大型 PDF/EPUB/TXT 书稿
+- 未授权书籍原文
+
+这些内容已经在 `.gitignore` 中默认忽略。
+
+## Environment
+
+本项目依赖父目录中的 Alignment Handbook 环境。
 
 推荐目录结构：
 
 ```text
-my-alignment-project/
-  data/
-    sft_messages.jsonl
-    dpo_preferences.jsonl
-  configs/
-    sft_tiny_gpt2.yaml
-    sft_qwen_0_5b.yaml
-  outputs/
+alignment-handbook-learning/
+  alignment-handbook/
+  my-alignment-project/
 ```
 
-## 1. 先从 SFT 开始
+激活环境：
 
-SFT 数据写在：
+```powershell
+cd F:\HUAWEI_Theise\alignment-handbook-learning\alignment-handbook
+.\handbook\Scripts\Activate.ps1
+```
+
+本机已验证的主要版本：
 
 ```text
-F:\HUAWEI_Theise\TDL_C\alignment-handbook-learning\my-alignment-project\data\sft_messages.jsonl
+Python 3.11.9
+torch 2.6.0+cu126
+transformers 4.53.3
+datasets 4.8.4
+trl 0.19.1
+accelerate 1.13.0
+peft 0.19.1
 ```
 
-如果你不想手工维护 `messages`，优先看：
+## Data Pipeline
+
+### Import 500 Brainteasers
+
+从 Hugging Face 数据集导入前 500 条脑筋急转弯：
+
+```powershell
+python F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data_pipeline.py import-hf --dataset ShakaRover/ChineseDatasets --config brainteasers --split train --limit 500 --output F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\riddles_raw.jsonl
+```
+
+### Clean And Build
+
+自动清洗、去重、质量评分、拆分训练集和评估集：
+
+```powershell
+python F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data_pipeline.py build --inputs F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\riddles_raw.jsonl --project-dir F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project --min-score 70 --eval-size 50
+```
+
+当前 500 条试跑结果：
 
 ```text
-F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\DATA_PIPELINE_GUIDE.md
+Raw: 500
+Kept after dedupe/quality: 432
+Train messages: 382
+Eval riddles: 50
 ```
 
-如果你想直接检索题库里的正确答案，看：
+质量检查包括：
+
+- JSONL/TXT 解析
+- 中文标点和空格归一化
+- 空问题/空答案检查
+- 问题长度检查
+- 答案长度检查
+- 坏表达检查，例如“不确定”“也可能”“不太对”
+- 精确去重
+- 同题不同答案冲突检测
+- 自动生成 `messages`
+- 自动生成固定评估题
+
+详细说明见：
 
 ```text
-F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\RAG_GUIDE.md
+DATA_PIPELINE_GUIDE.md
 ```
 
-每一行是一条 JSON，格式是：
+## SFT Training
 
-```json
-{"messages":[{"role":"user","content":"你的问题"},{"role":"assistant","content":"你的理想回答"}]}
-```
-
-多轮对话也可以：
-
-```json
-{"messages":[{"role":"system","content":"你是一个通信系统方向的科研助手。"},{"role":"user","content":"解释 MIMO-OFDM 信道估计。"},{"role":"assistant","content":"MIMO-OFDM 信道估计的目标是..."},{"role":"user","content":"它和导频设计有什么关系？"},{"role":"assistant","content":"导频设计决定了接收端可观测到的信道信息..."}]}
-```
-
-## 2. 不要把这些东西写进训练数据
-
-训练数据里尽量不要放：
-
-- 空泛回答，比如“这是一个很复杂的问题”。
-- 明显错误的公式和结论。
-- 版权来源不清的大段复制文本。
-- 带个人隐私、账号、密钥、未公开数据的信息。
-- 你不希望模型模仿的语气。
-
-SFT 的本质是“模仿示范答案”。你喂进去的答案风格，模型会学。
-
-## 3. 推荐第一批数据规模
-
-第一轮不要贪多：
-
-- 先写 20-50 条高质量 `messages`。
-- 每条回答控制在 100-500 中文字。
-- 覆盖 3-5 个主题，例如：
-  - MIMO-OFDM 基础概念
-  - 导频设计
-  - 稀疏信道估计
-  - 干扰/低信噪比鲁棒性
-  - 深度学习辅助信道估计
-
-第一轮目标不是训练出强模型，而是跑通你的个人数据管线。
-
-## 4. 运行 tiny smoke test
-
-先用极小模型验证流程：
+训练 Qwen2.5-0.5B-Instruct：
 
 ```powershell
 cd F:\HUAWEI_Theise\alignment-handbook-learning\alignment-handbook
 .\handbook\Scripts\Activate.ps1
 $env:PYTHONPATH='F:\HUAWEI_Theise\alignment-handbook-learning\alignment-handbook\src'
-python scripts\sft.py --config F:\HUAWEI_Theise\TDL_C\alignment-handbook-learning\my-alignment-project\configs\sft_tiny_gpt2.yaml
+
+python scripts\sft.py --config F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\configs\sft_qwen_0_5b.yaml
 ```
 
-如果这一步成功，说明你的本地 JSONL 数据格式、配置、训练入口都通了。
-
-## 5. 再换成真正的小模型
-
-tiny-gpt2 只是工程测试。真正做中文/科研问答，可以再试：
+当前配置使用：
 
 ```text
 Qwen/Qwen2.5-0.5B-Instruct
 ```
 
-对应配置是：
+这是 Qwen 官方已经训练好的小型指令模型。本项目在它的基础上继续做 SFT。
+
+建议实验顺序：
+
+1. 用 `max_steps=5` 做 smoke test。
+2. 数据管线稳定后改成 `max_steps=100`。
+3. 观察固定评估集命中率，而不是只看 train loss。
+
+## Evaluation
+
+使用固定问题评测微调模型：
+
+```powershell
+python F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\evaluate_model.py --model-dir F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\outputs\qwen-0.5b-sft-test --prompts F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\eval_prompts.txt --expected F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\eval_riddles.jsonl --output F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\eval_results\qwen-0.5b-sft-test.jsonl
+```
+
+自动评分规则：
 
 ```text
-F:\HUAWEI_Theise\TDL_C\alignment-handbook-learning\my-alignment-project\configs\sft_qwen_0_5b.yaml
+如果模型回答中包含标准答案，记 1 分；否则 0 分。
 ```
 
-注意：0.5B 已经比 tiny-gpt2 大很多。8GB 显存上建议先用很小的 `max_seq_length` 和 batch size。
+这个评分很简单，但适合做第一版 baseline。
 
-## 6. DPO 放到第二阶段
-
-等 SFT 跑通后，再准备偏好数据：
+详细说明见：
 
 ```text
-F:\HUAWEI_Theise\TDL_C\alignment-handbook-learning\my-alignment-project\data\dpo_preferences.jsonl
+EVALUATION_GUIDE.md
 ```
 
-格式是：
+## RAG Retrieval
 
-```json
-{"chosen":[{"role":"user","content":"问题"},{"role":"assistant","content":"更好的回答"}],"rejected":[{"role":"user","content":"问题"},{"role":"assistant","content":"较差的回答"}]}
+脑筋急转弯是题库型任务。SFT 可以训练模型的回答风格，但如果目标是“答对题库里的题”，RAG 会更可靠。
+
+单题检索：
+
+```powershell
+python F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\rag_retriever.py ask --kb F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\riddles_clean.jsonl --question "什么时候太阳会打从西边升起？"
 ```
 
-DPO 的作用不是教模型“知道什么”，而是教模型“更偏好哪种回答”。
+RAG 评估：
+
+```powershell
+python F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\rag_retriever.py eval --kb F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\riddles_clean.jsonl --eval F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\data\eval_riddles.jsonl --output F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project\eval_results\rag_eval.jsonl
+```
+
+当前 500 条试跑知识库在评估集上：
+
+```text
+RAG accuracy: 50/50 = 100.00%
+```
+
+注意：这个结果表示评估题存在于知识库时，检索可以找回正确答案。它不代表模型具备泛化推理能力。
+
+详细说明见：
+
+```text
+RAG_GUIDE.md
+```
+
+## Recommended Roadmap
+
+```text
+1. 导入 Hugging Face brainteasers 前 500 条，跑通数据管线。
+2. 用 Qwen2.5-0.5B-Instruct 做 SFT smoke test。
+3. 用固定评估集记录模型命中率。
+4. 把 max_steps 提到 100 或 300，观察提升。
+5. 导入完整 3.65k 条 brainteasers。
+6. 比较纯 SFT、纯 RAG、SFT + RAG 的效果。
+7. 后续可考虑 DPO，把模型错误回答作为 rejected，标准答案作为 chosen。
+```
+
+## GitHub Workflow
+
+初始化后，日常提交：
+
+```powershell
+cd F:\HUAWEI_Theise\alignment-handbook-learning\my-alignment-project
+git status
+git add .
+git commit -m "Update riddle alignment project"
+git push
+```
+
+模型权重和训练输出不建议用普通 GitHub 仓库保存。需要分享模型时，优先考虑 Hugging Face Hub。
+
+详细说明见：
+
+```text
+GIT_WORKFLOW.md
+```
+
+## Notes
+
+- 请只使用你有权使用的数据。
+- 如果从书籍中抽取数据，不要把未授权书籍原文上传到公开仓库。
+- 小模型适合学习流程和快速实验，不适合期待强泛化能力。
+- 对脑筋急转弯这种题库型任务，RAG 往往是实际可用系统的关键组件。
