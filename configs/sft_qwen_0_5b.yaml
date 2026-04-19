@@ -1,0 +1,35 @@
+# Second-stage SFT config for a small instruct model.
+# Use this only after tiny-gpt2 smoke test succeeds.
+
+model_name_or_path: Qwen/Qwen2.5-0.5B-Instruct
+model_revision: main
+torch_dtype: auto
+attn_implementation: eager
+
+dataset_name: json
+dataset_data_files: F:/HUAWEI_Theise/alignment-handbook-learning/my-alignment-project/data/sft_messages.jsonl
+dataset_train_split: train
+dataset_test_split: train
+dataset_num_proc: 1
+
+do_eval: false
+eval_strategy: "no"
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 2.0e-5
+log_level: info
+logging_steps: 1
+logging_strategy: steps
+max_seq_length: 256
+max_steps: 5
+num_train_epochs: 1
+output_dir: F:/HUAWEI_Theise/alignment-handbook-learning/my-alignment-project/outputs/qwen-0.5b-sft-test
+overwrite_output_dir: true
+per_device_train_batch_size: 1
+push_to_hub: false
+remove_unused_columns: true
+report_to: none
+save_strategy: "no"
+seed: 42

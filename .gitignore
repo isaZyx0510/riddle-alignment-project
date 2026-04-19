@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local environments
+.venv/
+venv/
+handbook/
+
+# Hugging Face / model caches
+.cache/
+cache/
+
+# Training outputs: model weights are large and should not go to normal GitHub git.
+outputs/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+
+# Evaluation outputs can be regenerated.
+eval_results/
+
+# Optional local/private raw books.
+data/raw/*
+!data/raw/README.md
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
